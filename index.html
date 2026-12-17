@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Signal Bot</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#0b1220;color:#e5e7eb;padding:16px;max-width:480px;margin:auto}
+h1{font-size:20px}label{font-size:13px;color:#94a3b8;display:block;margin-top:12px}
+input,select,button{width:100%;padding:12px;margin-top:4px;border-radius:10px;border:1px solid #334155;background:#111b2e;color:#e5e7eb;font-size:16px;box-sizing:border-box}
+button{background:#10b981;color:#06251a;font-weight:700;border:0;margin-top:16px}
+.card{background:#111b2e;border:1px solid #334155;border-radius:12px;padding:14px;margin-top:16px}
+.big{font-size:36px;font-weight:800;text-align:center}.UP{color:#10b981}.DOWN{color:#ef4444}.NO{color:#f59e0b}
+.row{display:flex;justify-content:space-between;font-size:14px;padding:4px 0;border-bottom:1px solid #1e293b}
+.s{font-size:12px;color:#94a3b8;margin-top:8px}
+</style></head><body>
+<h1>Signal Bot</h1>
+<label>Twelve Data API key</label>
+<input id="key" type="password" placeholder="key এখানে পেস্ট কর" autocomplete="off">
+<label>Pair</label>
+<select id="sym"><option>EUR/USD</option><option>GBP/USD</option><option>USD/JPY</option><option>AUD/USD</option><option>USD/CAD</option><option>USD/CHF</option><option>EUR/GBP</option><option>EUR/JPY</option><option>GBP/JPY</option></select>
+<label>Timeframe</label>
+<select id="tf"><option value="1min">1 min</option><option value="5min" selected>5 min</option><option value="15min">15 min</option></select>
+<button id="go">সিগন্যাল দেখ</button>
+<div id="out"></div>
+<p class="s">শুধু গবেষণার জন্য। এটা পরের ক্যান্ডেলের নিশ্চিত দিক না। ট্রেড তুই নিজে করবি, বট কিছু করে না।</p>
+<script>
+const SEC={'1min':60,'5min':300,'15min':900};
+const avg=a=>a.reduce((s,x)=>s+x,0)/a.length;
+function ema(a,n){const k=2/(n+1);let x=a[0];for(const v of a.slice(1))x=(v-x)*k+x;return x}
+function feats(a){
+ const c=a.map(x=>x.c),last=a[a.length-1],prev=a[a.length-2];
+ const e9=ema(c,9),e21=ema(c,21),e50=ema(c,50);
+ let g=0,l=0;for(let i=a.length-14;i<a.length;i++){const d=c[i]-c[i-1];g+=Math.max(d,0);l+=Math.max(-d,0)}
+ const rsi=g===0&&l===0?50:l===0?100:100-100/(1+g/l);
+ const macd=ema(c,12)-ema(c,26);
+ const ms=c.slice(-26).map((_,i)=>{const s=c.slice(0,c.length-25+i);return ema(s,12)-ema(s,26)});
+ const sig=ema(ms,9);
+ const r=c.slice(-20),mid=avg(r),sd=Math.sqrt(avg(r.map(x=>(x-mid)**2)));
+ const atr=avg(a.slice(-14).map((v,i)=>{const p=a[a.length-15+i];return Math.max(v.h-v.l,Math.abs(v.h-p.c),Math.abs(v.l-p.c))}));
+ const sup=Math.min(...a.slice(-21,-1).map(x=>x.l)),res=Math.max(...a.slice(-21,-1).map(x=>x.h));
+ const V=(p,n)=>p?1:n?-1:0;
+ const rows=[
+  ['EMA 9/21/50',e9>e21&&e21>e50?'Bullish':e9<e21&&e21<e50?'Bearish':'Mixed',V(e9>e21&&e21>e50,e9<e21&&e21<e50)],
+  ['RSI (14)',rsi.toFixed(1),V(rsi>=52&&rsi<=70,rsi<=48&&rsi>=30)],
+  ['MACD',(macd-sig).toPrecision(3),V(macd>sig,macd<sig)],
+  ['Bollinger',sd===0?'Flat':last.c>mid?'Above mid':'Below mid',V(last.c>mid&&last.c<=mid+2*sd,last.c<mid&&last.c>=mid-2*sd)],
+  ['Price action',last.c>last.o&&last.c>prev.c?'Rising':last.c<last.o&&last.c<prev.c?'Falling':'Mixed',V(last.c>last.o&&last.c>prev.c,last.c<last.o&&last.c<prev.c)],
+  ['Support/Resist',last.c>res?'Break up':last.c<sup?'Break down':'In range',V(last.c>res,last.c<sup)]];
+ return{rows,score:rows.reduce((s,r)=>s+r[2],0),flat:atr===0};
+}
+function analyze(cd,step){
+ const f=feats(cd),sign=f.flat?0:Math.sign(f.score);
+ let n=0,w=0;
+ if(sign)for(let i=79;i<cd.length-2;i++){
+  const a=cd[i],b=cd[i+1],t=cd[i+2];
+  if(b.t-a.t!==step||t.t-b.t!==step)continue;
+  const o=feats(cd.slice(0,i+1));
+  if(o.flat||Math.sign(o.score)!==sign||Math.abs(o.score)<2)continue;
+  n++;if(Math.sign(t.c-t.o)===sign)w++;
+ }
+ return{f,sign,n,w,ok:sign!==0&&Math.abs(f.score)>=2};
+}
+const $=id=>document.getElementById(id),out=$('out');
+$('key').value=localStorage.getItem('tdkey')||'';
+const msg=t=>out.innerHTML='<div class="card">'+t+'</div>';
+$('go').onclick=async()=>{
+ const key=$('key').value.trim(),sym=$('sym').value,tf=$('tf').value;
+ if(!key)return msg('আগে API key বসা।');
+ localStorage.setItem('tdkey',key);msg('ডেটা আনছি...');
+ try{
+  const u='https://api.twelvedata.com/time_series?symbol='+encodeURIComponent(sym)+'&interval='+tf+'&outputsize=500&timezone=UTC&order=asc&apikey='+encodeURIComponent(key);
+  const d=await (await fetch(u)).json();
+  if(d.status==='error'||!Array.isArray(d.values))return msg('Twelve Data এরর: '+(d.message||'ডেটা আসেনি'));
+  const step=SEC[tf]*1000,now=Date.now(),m=new Map();
+  for(const v of d.values){const t=Date.parse(String(v.datetime).replace(' ','T')+'Z'),o=+v.open,h=+v.high,l=+v.low,c=+v.close;
+   if(isFinite(t)&&t+step<=now&&[o,h,l,c].every(x=>isFinite(x)&&x>0))m.set(t,{t,o,h,l,c})}
+  const cd=[...m.values()].sort((a,b)=>a.t-b.t);
+  if(cd.length<100)return msg('যথেষ্ট ক্যান্ডেল নেই। মার্কেট বন্ধ থাকতে পারে।');
+  const last=cd[cd.length-1],active=Math.floor((now-last.t)/step)*step+last.t;
+  if(last.t!==active-step)return msg('ডেটা পুরোনো বা মার্কেট বন্ধ। সিগন্যাল নেই।');
+  const r=analyze(cd,step),dir=r.ok?(r.sign>0?'UP':'DOWN'):'NO TRADE';
+  const cls=dir==='UP'?'UP':dir==='DOWN'?'DOWN':'NO';
+  const rate=r.n>=30?(100*r.w/r.n).toFixed(1)+'% ('+r.w+'/'+r.n+')':'নমুনা কম ('+r.n+')';
+  const at=new Date(active+step).toLocaleTimeString();
+  let h='<div class="big '+cls+'">'+(dir==='UP'?'⬆ UP':dir==='DOWN'?'⬇ DOWN':'NO TRADE')+'</div>';
+  h+='<div class="s" style="text-align:center">'+sym+' · '+tf+' · স্কোর '+r.f.score+' · এন্ট্রি '+at+'</div><br>';
+  for(const x of r.f.rows)h+='<div class="row"><span>'+x[0]+'</span><span>'+x[1]+'</span></div>';
+  h+='<div class="row"><span>পুরোনো মিল</span><span>'+rate+'</span></div>';
+  h+='<div class="s">পুরোনো মিলের হার শুধু বর্ণনা, ভবিষ্যতের নিশ্চয়তা না। ৫৫%-এর নিচে হলে এই সিগন্যালে লাভ হয় না।</div>';
+  msg(h);
+ }catch(e){msg('নেটওয়ার্ক বা ব্রাউজার সমস্যা: '+e.message+'<br>এই লেখাটা আমাকে পাঠা।')}
+};
+</script></body></html>
